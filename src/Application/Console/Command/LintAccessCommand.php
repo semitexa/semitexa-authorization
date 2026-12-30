@@ -9,14 +9,17 @@ use Semitexa\Core\Attribute\AsCommand;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Console\BaseCommand;
 use Semitexa\Core\Discovery\AttributeDiscovery;
+use Semitexa\Core\Support\ProjectRoot;
 use Symfony\Component\Console\Command\Command;
+use Symfony\Component\Console\Formatter\OutputFormatter;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 
 /**
  * Runs the access-metadata rules over the payload of every discovered route,
- * so an invalid combination is found before anyone requests the route.
+ * so an invalid combination is found before anyone requests the route. And it
+ * asks why a page on a path that sounds private is public.
  * See {@see PayloadAccessAudit}.
  */
 #[AsCommand(
@@ -38,22 +41,26 @@ final class LintAccessCommand extends BaseCommand
 
     protected function configure(): void
     {
-        $this->addOption('json', null, InputOption::VALUE_NONE, 'Emit JSON envelope');
+        $this
+            ->addOption('path', null, InputOption::VALUE_REQUIRED | InputOption::VALUE_IS_ARRAY, 'A file under change: a page declared in it that is public on a path that sounds private, and does not say why, fails the check instead of being listed (repeatable)')
+            ->addOption('json', null, InputOption::VALUE_NONE, 'Emit JSON envelope');
     }
 
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
         $report = (new PayloadAccessAudit())->audit($this->attributeDiscovery->getRoutes());
         $violations = $report['violations'];
+        [$asked, $listed] = $this->askedNow($report['unexplained'], (array) $input->getOption('path'));
         // No route to check means discovery failed, not that every route is fine.
-        $ok = $violations === [] && $report['checked'] > 0;
+        $ok = $violations === [] && $asked === [] && $report['checked'] > 0;
 
         if ((bool) $input->getOption('json')) {
             $output->writeln(json_encode([
                 'artifact' => 'semitexa-authorization.lint-access/v1',
                 'ok' => $ok,
                 'checked' => $report['checked'],
-                'violations' => $violations,
+                'violations' => [...$violations, ...array_map(static fn (array $one): array => ['path' => $one['path'], 'class' => $one['class'], 'reason' => $one['question']], $asked)],
+                'warnings' => array_map(static fn (array $one): array => ['path' => $one['path'], 'class' => $one['class'], 'reason' => $one['question']], $listed),
             ], JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR), OutputInterface::OUTPUT_RAW);
             return $ok ? Command::SUCCESS : Command::FAILURE;
         }
@@ -62,15 +69,52 @@ final class LintAccessCommand extends BaseCommand
             $output->writeln(sprintf('<error>%s</error> %s', $v['path'], $v['class']));
             $output->writeln('  ' . $v['reason']);
         }
+        foreach ([...$asked, ...$listed] as $i => $one) {
+            $output->writeln(sprintf($i < count($asked) ? '<error>%s</error> %s' : '<comment>%s</comment> %s', $one['path'], $one['class']));
+            $output->writeln('  ' . OutputFormatter::escape($one['question']));
+        }
         if ($report['checked'] === 0) {
             $output->writeln('lint:access → no route was discovered, so nothing was checked.');
             return Command::FAILURE;
         }
-        if ($violations === []) {
-            $output->writeln(sprintf('lint:access → %d route payload(s), every one declares valid access metadata.', $report['checked']));
-            return Command::SUCCESS;
+        if ($violations !== []) {
+            $output->writeln(sprintf('lint:access → %d of %d route payload(s) would be refused on their first request.', count($violations), $report['checked']));
+            return Command::FAILURE;
         }
-        $output->writeln(sprintf('lint:access → %d of %d route payload(s) would be refused on their first request.', count($violations), $report['checked']));
-        return Command::FAILURE;
+        if ($asked !== []) {
+            $output->writeln('lint:access → ' . OutputFormatter::escape($asked[0]['question']) . (count($asked) > 1 ? sprintf(' (and %d more)', count($asked) - 1) : ''));
+            return Command::FAILURE;
+        }
+        $output->writeln(sprintf('lint:access → %d route payload(s), every one declares valid access metadata%s.', $report['checked'], $listed === [] ? '' : sprintf('; %d public on a path that sounds private, without a reason', count($listed))));
+        return Command::SUCCESS;
+    }
+
+    /**
+     * Those in the files under change apart from the rest: whoever changes such a page is the one to say why it is
+     * public, and an application that has had one for a year does not stop at it.
+     *
+     * @param list<array{path: string, class: string, file: string, question: string}> $unexplained
+     * @param array<mixed> $files
+     * @return array{list<array{path: string, class: string, file: string, question: string}>, list<array{path: string, class: string, file: string, question: string}>}
+     */
+    private function askedNow(array $unexplained, array $files): array
+    {
+        $changed = [];
+        foreach ($files as $file) {
+            if (is_string($file) && $file !== '') {
+                $changed[] = realpath(str_starts_with($file, '/') ? $file : ProjectRoot::get() . '/' . $file);
+            }
+        }
+        $asked = [];
+        $listed = [];
+        foreach ($unexplained as $one) {
+            if (in_array(realpath($one['file']), $changed, true)) {
+                $asked[] = $one;
+            } else {
+                $listed[] = $one;
+            }
+        }
+
+        return [$asked, $listed];
     }
 }
