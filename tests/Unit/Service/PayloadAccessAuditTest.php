@@ -14,6 +14,7 @@ use Semitexa\Authorization\Attribute\RequiresCapability;
 use Semitexa\Authorization\Attribute\RequiresPermission;
 use Semitexa\Authorization\Tests\Unit\Pipeline\FixtureCapability;
 use Semitexa\Core\Attribute\AsPublicPayload;
+use Semitexa\Core\Auth\PrivateSoundingPath;
 
 /**
  * lint:access refuses, for the whole route table and without a request, the
@@ -59,6 +60,26 @@ final class PayloadAccessAuditTest extends TestCase
         self::assertStringContainsString('does not exist', $byPath['/audit/gone']);
     }
 
+    /** tk-guard-sensitive-path-public: a profile page was made public by hand, and nothing objected. */
+    #[Test]
+    public function a_public_page_on_a_path_that_sounds_private_is_asked_why(): void
+    {
+        $asked = static fn (string $class, string $path, array $methods = ['GET']): array => (new PayloadAccessAudit())->audit([['path' => $path, 'class' => $class, 'methods' => $methods]])['unexplained'];
+
+        self::assertSame(
+            [['path' => '/guard/profile', 'class' => AuditPublicFixture::class, 'file' => __FILE__, 'question' => PrivateSoundingPath::questionTo('/guard/profile', ['GET'], null)]],
+            $asked(AuditPublicFixture::class, '/guard/profile'),
+        );
+        self::assertCount(1, $asked(AuditInheritsPublicFixture::class, '/guard/profile'), 'its parent says it is public');
+        self::assertSame([], $asked(AuditPublicFixture::class, '/pricing'));
+        self::assertCount(1, $asked(AuditPublicFixture::class, '/guard/profile', []), 'a route that names no method answers GET');
+        self::assertSame([], $asked(AuditPublicFixture::class, '/guard/profile', ['POST']), 'nothing is read there');
+        self::assertSame([], $asked(AuditPublicWithReasonFixture::class, '/guard/profile'));
+        self::assertSame([], $asked(AuditProtectedWithGrantsFixture::class, '/guard/profile'));
+        self::assertSame([], $asked(AuditProtectedChildFixture::class, '/guard/profile'), 'the nearest class decides');
+        self::assertSame([], $asked(AuditPublicWithCapabilityFixture::class, '/guard/profile'), 'it is refused already');
+    }
+
     #[Test]
     public function a_payload_is_checked_without_running_its_constructor(): void
     {
@@ -73,7 +94,21 @@ final class PayloadAccessAuditTest extends TestCase
 }
 
 #[AsPublicPayload(path: '/audit/public')]
-final class AuditPublicFixture
+class AuditPublicFixture
+{
+}
+
+final class AuditInheritsPublicFixture extends AuditPublicFixture
+{
+}
+
+#[AsProtectedPayload(path: '/audit/child')]
+final class AuditProtectedChildFixture extends AuditPublicFixture
+{
+}
+
+#[AsPublicPayload(path: '/audit/reason', reason: 'Who is signed in sees a greeting here, and everybody the way in.')]
+final class AuditPublicWithReasonFixture
 {
 }
 
