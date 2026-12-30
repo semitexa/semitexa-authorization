@@ -72,6 +72,7 @@ final class PayloadAccessAuditTest extends TestCase
         );
         self::assertCount(1, $asked(AuditInheritsPublicFixture::class, '/guard/profile'), 'its parent says it is public');
         self::assertSame([], $asked(AuditPublicFixture::class, '/pricing'));
+        self::assertCount(1, $asked(AuditPublicFixture::class, '/guard/profile', []), 'a route that names no method answers GET');
         self::assertSame([], $asked(AuditPublicFixture::class, '/guard/profile', ['POST']), 'nothing is read there');
         self::assertSame([], $asked(AuditPublicWithReasonFixture::class, '/guard/profile'));
         self::assertSame([], $asked(AuditProtectedWithGrantsFixture::class, '/guard/profile'));

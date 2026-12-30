@@ -39,7 +39,8 @@ final class PayloadAccessAudit
                 continue;
             }
             $paths[$class] ??= (string) ($route['path'] ?? '');
-            $methods[$class] ??= array_filter((array) ($route['methods'] ?? []), is_string(...));
+            // Without a method a route answers GET, as the router takes it.
+            $methods[$class] ??= array_filter((array) ($route['methods'] ?? []), is_string(...)) ?: ['GET'];
         }
         ksort($paths);
 

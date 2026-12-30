@@ -7,6 +7,7 @@ namespace Semitexa\Authorization\Tests\Unit\Console;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Authorization\Application\Console\Command\LintAccessCommand;
+use Semitexa\Authorization\Application\Service\PayloadAccessPolicyResolver;
 use Semitexa\Core\Attribute\AsPublicPayload;
 use Semitexa\Core\Discovery\AttributeDiscovery;
 use Symfony\Component\Console\Command\Command;
@@ -30,6 +31,21 @@ final class LintAccessCommandTest extends TestCase
 {
     private const array PROFILE = ['path' => '/guard/profile', 'class' => LintedProfileFixture::class, 'methods' => ['GET']];
     private const array PRICING = ['path' => '/pricing', 'class' => LintedPricingFixture::class, 'methods' => ['GET']];
+
+    /** @var array<class-string, mixed> The resolver's process-wide cache as the test found it. */
+    private array $cache = [];
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->cache = (new \ReflectionProperty(PayloadAccessPolicyResolver::class, 'cache'))->getValue();
+    }
+
+    protected function tearDown(): void
+    {
+        (new \ReflectionProperty(PayloadAccessPolicyResolver::class, 'cache'))->setValue(null, $this->cache);
+        parent::tearDown();
+    }
 
     #[Test]
     public function such_a_page_is_listed_and_the_check_passes(): void
